@@ -1,0 +1,79 @@
+services:
+  origin:
+    build: ./origin
+    container_name: origin
+    ports: ["8080:8080"]
+    networks: [cdnnet]
+  edge-us:
+    image: nginx:1.27-alpine
+    container_name: edge-us
+    volumes: ["./edge/us.conf:/etc/nginx/conf.d/default.conf:ro","edgeuscache:/var/cache/nginx"]
+    depends_on: [origin]
+    networks: [cdnnet]
+  edge-eu:
+    image: nginx:1.27-alpine
+    container_name: edge-eu
+    volumes: ["./edge/eu.conf:/etc/nginx/conf.d/default.conf:ro","edgeeucache:/var/cache/nginx"]
+    depends_on: [origin]
+    networks: [cdnnet]
+  edge-ap:
+    image: nginx:1.27-alpine
+    container_name: edge-ap
+    volumes: ["./edge/ap.conf:/etc/nginx/conf.d/default.conf:ro","edgeapcache:/var/cache/nginx"]
+    depends_on: [origin]
+    networks: [cdnnet]
+  haproxy:
+    image: haproxy:2.9
+    container_name: haproxy
+    ports: ["80:80","8404:8404"]
+    volumes: ["./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    depends_on: [edge-us, edge-eu, edge-ap]
+    networks: [cdnnet]
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: kafka
+    environment:
+      - KAFKA_NODE_ID=1
+      - KAFKA_PROCESS_ROLES=broker,controller
+      - KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1
+    ports: ["9092:9092"]
+    networks: [cdnnet]
+  invalidation-consumer:
+    build: ./kafka/consumer
+    container_name: invalidation-consumer
+    depends_on: [kafka]
+    environment:
+      - KAFKA_BROKER=kafka:9092
+      - TOPIC=cache-invalidation
+      - EDGE_ENDPOINTS=http://edge-us:80,http://edge-eu:80,http://edge-ap:80
+    networks: [cdnnet]
+  invalidation-producer:
+    build: ./kafka/producer
+    container_name: invalidation-producer
+    depends_on: [kafka]
+    environment:
+      - KAFKA_BROKER=kafka:9092
+      - TOPIC=cache-invalidation
+    networks: [cdnnet]
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: prometheus
+    ports: ["9090:9090"]
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml"]
+    networks: [cdnnet]
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: grafana
+    ports: ["3000:3000"]
+    environment: ["GF_SECURITY_ADMIN_PASSWORD=admin"]
+    depends_on: [prometheus]
+    networks: [cdnnet]
+networks: { cdnnet: { driver: bridge } }
+volumes: { edgeuscache: {}, edgeeucache: {}, edgeapcache: {} }

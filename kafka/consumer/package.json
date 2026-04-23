@@ -1,0 +1,1 @@
+{"name":"invalidation-consumer","version":"1.0.0","dependencies":{"kafkajs":"^2.2.4","axios":"^1.7.2"}}
